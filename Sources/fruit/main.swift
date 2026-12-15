@@ -580,7 +580,12 @@ struct Fruit {
 
         print("Booting \(device.name) (\(device.runtime))...")
         _ = try Shell.run(["xcrun", "simctl", "boot", device.udid])
-        _ = try Shell.run(["open", "-a", "Simulator"])
+        let viewer = try simulatorViewer()
+        print("Opening \(viewer.deletingPathExtension().lastPathComponent)...")
+        let opened = try Shell.run(["open", viewer.path])
+        guard opened.succeeded else {
+            throw FruitError.message("could not open simulator viewer:\n\(opened.stderr)")
+        }
 
         let appPath = try builtAppPath(context: context, scheme: scheme)
         let bundleID = try bundleIdentifier(context: context, scheme: scheme, device: device)
@@ -622,6 +627,22 @@ struct Fruit {
         guard result.succeeded else {
             throw FruitError.message("failed to open \(context.container.kind.displayName):\n\(result.stderr)")
         }
+    }
+
+    private func simulatorViewer() throws -> URL {
+        let selection = try Shell.run(["xcode-select", "-p"])
+        guard selection.succeeded else {
+            throw FruitError.message("could not read selected Xcode path: \(selection.stderr)")
+        }
+        let developer = URL(fileURLWithPath: selection.stdout.trimmingCharacters(in: .whitespacesAndNewlines))
+        let candidates = [
+            developer.deletingLastPathComponent().appendingPathComponent("Applications/DeviceHub.app"),
+            developer.appendingPathComponent("Applications/Simulator.app")
+        ]
+        guard let viewer = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
+            throw FruitError.message("neither DeviceHub.app nor Simulator.app was found in the selected Xcode installation")
+        }
+        return viewer
     }
 
     private func doctor() throws {
@@ -701,6 +722,13 @@ struct Fruit {
         }
 
         print("\nSimulator")
+        do {
+            let viewer = try simulatorViewer()
+            print("  ok     simulator viewer: \(viewer.path)")
+        } catch {
+            print("  error  \(error)")
+            hasError = true
+        }
         let devices: [Device]
         do {
             devices = try availableDevices()
